@@ -1,0 +1,28 @@
+# runtime data: database, uploads, logs, and the compose bind mount
+data/
+documents/
+*.db
+*.db-wal
+*.db-shm
+.env
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

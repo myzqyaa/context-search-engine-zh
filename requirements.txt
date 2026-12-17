@@ -1,0 +1,5 @@
+# Full install for a quick start: keyword search, dense search and OCR.
+# On Linux, install the CPU build of torch first if you do not want the CUDA wheels:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# The package itself (pyproject.toml) is the source of truth for version ranges.
+-e .[dense,ocr,dev]
