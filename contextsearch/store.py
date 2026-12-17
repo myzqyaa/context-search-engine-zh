@@ -11,8 +11,10 @@ Tables:
 * ``chunks``: verbatim slices of pages with character offsets. Ids are never
   reused (AUTOINCREMENT), so a chunk id always means one specific piece of
   text, also in the in-memory vector indexes.
-* ``chunks_fts``: FTS5 index over chunk text (external content, kept in sync
-  by triggers) that gives BM25 ranking, highlighting and snippets.
+* ``chunks_fts``: FTS5 index over chunk text, kept in sync by triggers. The
+  indexed text is :func:`contextsearch.cjk.fts_text` output (CJK characters
+  separated so each is its own token) while ``chunks.text`` keeps the original
+  verbatim slice; the highlight is mapped back in the snippet builder.
 * ``models`` and ``embeddings``: one vector per (chunk, model), so several
   embedding models can be indexed and compared side by side.
 * ``events``: what happened to which file and when.
@@ -38,6 +40,7 @@ from typing import Any
 
 import numpy as np
 
+from .cjk import fts_text
 from .errors import ConfigurationError, ConflictError, NotFoundError, ValidationError
 from .observability import get_logger
 
@@ -137,18 +140,20 @@ CREATE TABLE IF NOT EXISTS chunks (
 );
 CREATE INDEX IF NOT EXISTS chunks_document ON chunks(document_id, chunk_index);
 
+-- The FTS table stores its own copy of the text because it is the CJK-spaced
+-- form produced by cjk_split(); chunks.text stays the verbatim slice.
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
-    text, content='chunks', content_rowid='id', tokenize='porter unicode61'
+    text, tokenize='porter unicode61'
 );
 CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
-    INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+    INSERT INTO chunks_fts(rowid, text) VALUES (new.id, cjk_split(new.text));
 END;
 CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
-    INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    DELETE FROM chunks_fts WHERE rowid = old.id;
 END;
 CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
-    INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
-    INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+    DELETE FROM chunks_fts WHERE rowid = old.id;
+    INSERT INTO chunks_fts(rowid, text) VALUES (new.id, cjk_split(new.text));
 END;
 
 CREATE TABLE IF NOT EXISTS models (
@@ -333,16 +338,26 @@ class Store:
         self._init_schema()
 
     # ---------------------------------------------------------------- connections
+    @staticmethod
+    def _prepare(conn: sqlite3.Connection) -> sqlite3.Connection:
+        # The FTS triggers store cjk_split(text) so CJK characters are indexed
+        # one token each. Every connection that can write needs the function.
+        conn.create_function("cjk_split", 1, fts_text, deterministic=True)
+        return conn
+
     def _connect(self) -> sqlite3.Connection:
         if str(self.path) == ":memory:":
             # One shared connection; tests only. check_same_thread is off because
             # the ingest worker thread may touch it.
             if self._memory_conn is None:
-                self._memory_conn = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+                self._memory_conn = self._prepare(
+                    sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+                )
                 self._memory_conn.row_factory = sqlite3.Row
                 self._memory_conn.execute("PRAGMA foreign_keys=ON")
             return self._memory_conn
         conn = sqlite3.connect(str(self.path), timeout=30, isolation_level=None, check_same_thread=False)
+        self._prepare(conn)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
@@ -408,9 +423,21 @@ class Store:
             raise ConfigurationError(f"{self.path} is not a usable SQLite database: {exc}") from exc
         if self.readonly:
             return
+        # Databases created before CJK support used an external-content FTS
+        # table over the raw chunk text. Its layout cannot be upgraded in
+        # place, so drop it here; it is recreated and filled from chunks below.
+        legacy_fts = False
+        if has_meta:
+            row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='chunks_fts'").fetchone()
+            legacy_fts = bool(row and row[0] and "content='chunks'" in row[0].replace(" ", "").lower())
         # executescript runs outside our transaction helper: it commits first and
         # every statement is idempotent (IF NOT EXISTS), so that is fine.
         with self._write_lock:
+            if legacy_fts:
+                conn.executescript(
+                    "DROP TRIGGER IF EXISTS chunks_ai; DROP TRIGGER IF EXISTS chunks_ad;"
+                    " DROP TRIGGER IF EXISTS chunks_au; DROP TABLE IF EXISTS chunks_fts;"
+                )
             try:
                 conn.executescript(_SCHEMA)
             except sqlite3.OperationalError as exc:
@@ -419,6 +446,10 @@ class Store:
                         "this Python build has SQLite without FTS5; install Python from python.org or conda"
                     ) from exc
                 raise
+        if legacy_fts:
+            # Rebuild the keyword index from the stored chunks in the new layout.
+            with self.transaction() as c:
+                c.execute("INSERT INTO chunks_fts(rowid, text) SELECT id, cjk_split(text) FROM chunks")
         if has_meta:
             version = int(self.get_meta("schema_version") or 0)
             if version > SCHEMA_VERSION:

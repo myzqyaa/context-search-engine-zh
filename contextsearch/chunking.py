@@ -13,6 +13,11 @@ Two strategies:
 * ``fixed`` slides a plain window of ``chunk_words`` words with a step of
   ``chunk_words - chunk_overlap_words``. Simple and predictable; useful as a
   baseline in comparisons.
+
+Words are counted per script: one Latin/other word and one CJK character each
+count as one word, so Chinese and Japanese text (which has no spaces) is split
+and overlapped like any other language. Sentence ends include CJK punctuation
+(。！？；…) and paragraph breaks stay paragraph breaks.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .cjk import CJK_CLASS
 from .readers.base import ParsedDocument
 
 if TYPE_CHECKING:
@@ -48,9 +54,20 @@ class _Unit:
     sentence_end: bool
 
 
-_WORD = re.compile(r"\S+")
+# A CJK character is a word on its own; everything else runs until whitespace.
+_WORD = re.compile(rf"[{CJK_CLASS}]|[^\s{CJK_CLASS}]+")
 _PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")
-_SENTENCE_END = re.compile(r"[.!?]+[\"'\)\]]*$")
+# ASCII .!? plus fullwidth 。！？； and ellipsis …, with optional closing quotes/brackets.
+_SENTENCE_END = re.compile(r"[.!?。！？；…]+[\"'\)\]\u201d\u2019\u300d\u300f\u3009\u300b\uff09\u3011]*$")
+
+
+def count_words(text: str) -> int:
+    """Words the way the chunker counts them: one per Latin word, one per CJK character.
+
+    Standalone punctuation does not count. Used for chunk ``word_count`` so
+    Chinese text reports a number comparable to its Latin word count.
+    """
+    return sum(1 for m in _WORD.finditer(text) if any(ch.isalnum() for ch in m.group()))
 
 
 class Chunker(ABC):
@@ -143,8 +160,9 @@ def _units(text: str, chunk_words: int) -> list[_Unit]:
         unit_start = words[0].start()
         count = 0
         for i, w in enumerate(words):
-            count += 1
             token = w.group()
+            if any(ch.isalnum() for ch in token):
+                count += 1  # punctuation attaches to the unit but is not a word
             ends_sentence = bool(_SENTENCE_END.search(token)) and not _looks_like_abbreviation(token)
             newline_next = i + 1 < len(words) and "\n" in paragraph[w.end() : words[i + 1].start()]
             last = i + 1 == len(words)
@@ -194,7 +212,7 @@ def _dedupe(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
 def _merge_short_tail(spans: list[tuple[int, int]], text: str, min_words: int) -> list[tuple[int, int]]:
     if len(spans) >= 2:
         last = spans[-1]
-        if len(text[last[0] : last[1]].split()) < min_words:
+        if count_words(text[last[0] : last[1]]) < min_words:
             prev = spans[-2]
             spans = [*spans[:-2], (prev[0], max(prev[1], last[1]))]
     return spans
@@ -227,7 +245,7 @@ def chunk_document(doc: ParsedDocument, settings: Settings) -> list[Chunk]:
                     char_start=start,
                     char_end=end,
                     text=text,
-                    word_count=len(text.split()),
+                    word_count=count_words(text),
                 )
             )
     return chunks

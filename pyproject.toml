@@ -78,3 +78,6 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["B011", "SIM117", "SIM905"]
+# Fullwidth CJK punctuation is the subject of these files, not a typo.
+"tests/test_cjk.py" = ["B011", "SIM117", "SIM905", "RUF001", "RUF002", "RUF003"]
+"contextsearch/chunking.py" = ["RUF001", "RUF002", "RUF003"]

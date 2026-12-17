@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ..cjk import has_cjk, strip_highlight
 from ..errors import ModelError, ValidationError
 from ..observability import Trace, get_logger, metrics
 from ..store import HL_CLOSE, HL_OPEN
@@ -35,8 +36,6 @@ if TYPE_CHECKING:
     from .dense import DenseRetriever
 
 log = get_logger("contextsearch.search")
-
-_MARK = re.compile(f"{HL_OPEN}|{HL_CLOSE}")
 
 
 @dataclass
@@ -466,10 +465,12 @@ def build_snippet(text: str, highlighted: str | None, terms: list[str], max_char
     approximates the stemming FTS5 does.
     """
     if highlighted:
-        plain, spans = _strip_markers(highlighted)
+        # FTS5 highlights the indexed copy (CJK characters separated by the
+        # CJK spacer); strip_highlight maps text and spans back to the chunk.
+        plain, spans = strip_highlight(highlighted, HL_OPEN, HL_CLOSE)
         if plain != text:
-            # highlight() works on the tokenised text and should reproduce the
-            # original exactly; if it ever does not, fall back to term matching.
+            # highlight() should reproduce the original text exactly; if it
+            # ever does not, fall back to term matching.
             plain, spans = text, _term_spans(text, terms)
     else:
         plain, spans = text, _term_spans(text, terms)
@@ -500,29 +501,16 @@ def build_snippet(text: str, highlighted: str | None, terms: list[str], max_char
     return prefix + window + suffix, shifted
 
 
-def _strip_markers(marked: str) -> tuple[str, list[tuple[int, int]]]:
-    out: list[str] = []
-    spans: list[tuple[int, int]] = []
-    pos = 0
-    length = 0
-    open_at: int | None = None
-    for m in _MARK.finditer(marked):
-        out.append(marked[pos : m.start()])
-        length += m.start() - pos
-        pos = m.end()
-        if m.group() == HL_OPEN:
-            open_at = length
-        elif open_at is not None:
-            spans.append((open_at, length))
-            open_at = None
-    out.append(marked[pos:])
-    return "".join(out), spans
-
-
 def _term_spans(text: str, terms: list[str]) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     for term in terms:
         term = term.strip()
+        if not term:
+            continue
+        if has_cjk(term):
+            # CJK has no word boundaries; a plain substring match is the highlight.
+            spans.extend((m.start(), m.end()) for m in re.finditer(re.escape(term), text))
+            continue
         if len(term) < 2:
             continue
         words = [w for w in re.findall(r"\w+", term) if len(w) >= 2]

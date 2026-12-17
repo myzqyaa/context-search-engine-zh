@@ -36,7 +36,7 @@ IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"
 # Bump this when the chunker changes how it cuts text in a way that makes old
 # chunks incomparable with new ones. Parameter changes are covered by the
 # signature already.
-CHUNKING_ALGORITHM_VERSION = 1
+CHUNKING_ALGORITHM_VERSION = 2
 
 
 def _doc(help_text: str, **extra: Any) -> dict[str, Any]:

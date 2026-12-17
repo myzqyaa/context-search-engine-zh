@@ -34,7 +34,7 @@ contextsearch is one Python process around one SQLite file. This page walks thro
 | `revisions` | One row per indexed revision of a document: hash, size, pages, chunks, when |
 | `pages` | The normalised text of every page. This is what the viewer shows and what chunk offsets point into |
 | `chunks` | Verbatim slices of pages: page, character range, word count, text. Ids are never reused |
-| `chunks_fts` | FTS5 index over chunk text with the porter stemmer, kept in sync by triggers. Provides BM25 ranking and highlighting |
+| `chunks_fts` | FTS5 index over chunk text with the porter stemmer, kept in sync by triggers. Stores the CJK-spaced form of the text (`cjk_split`) so each CJK character is a token; BM25 ranks and highlights, and the snippet builder maps highlights back to the verbatim chunk |
 | `models` | Embedding models with a dense index: name and dimension |
 | `embeddings` | One float32 vector per (chunk, model), so several models can be indexed side by side |
 | `events` | What happened to which file: added, updated, removed, failed, scan summaries, model builds |
@@ -48,7 +48,7 @@ Vectors are stored as blobs in SQLite and loaded into a numpy matrix per model a
 
 1. The reader for the extension produces pages. PDF text comes from PDFium (`pypdfium2`); a page with no text layer goes to OCR when `CSE_OCR` is on. DOCX paragraphs and tables are read in document order. PPTX gives one page per slide, including the notes. HTML is stripped of scripts and styles.
 2. Every page is normalised: line endings, runs of spaces, NFC unicode. Paragraph breaks are kept.
-3. The chunker cuts each page. The default `recursive` strategy packs sentence-like units up to `chunk_words` (200), prefers to end on a sentence, and carries about `chunk_overlap_words` (30) into the next chunk. A chunk is always `page_text[char_start:char_end]`, so a result can be traced to an exact span and highlighted.
+3. The chunker cuts each page. The default `recursive` strategy packs sentence-like units up to `chunk_words` (200), prefers to end on a sentence, and carries about `chunk_overlap_words` (30) into the next chunk. CJK characters count one word each and CJK sentence enders (。！？；…) end units like periods do (see [CJK.md](CJK.md)). A chunk is always `page_text[char_start:char_end]`, so a result can be traced to an exact span and highlighted.
 4. Chunks are written to SQLite in one transaction together with the pages and the new document revision. FTS5 is updated by triggers in the same transaction.
 5. Each embedding model with a dense index encodes the chunk texts in batches and the vectors are stored and added to the live matrix. If a model fails, keyword search still has everything; the missing vectors show up in `contextsearch models` and can be filled in later.
 

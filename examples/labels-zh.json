@@ -1,0 +1,22 @@
+{
+  "queries": [
+    {"query": "七天无理由退货的运费谁出", "relevant": ["退货政策.md"]},
+    {"query": "商品有质量问题怎么退换", "relevant": ["退货政策.md"]},
+    {"query": "退款多久到账", "relevant": ["退货政策.md"]},
+    {"query": "整机保修几年", "relevant": ["保修条款.md"]},
+    {"query": "进水了还能保修吗", "relevant": ["保修条款.md"]},
+    {"query": "人为损坏维修费用由谁承担", "relevant": ["换货与维修.md"]},
+    {"query": "延保服务怎么购买", "relevant": ["保修条款.md"]},
+    {"query": "电子发票怎么开", "relevant": ["发票与报销.md"]},
+    {"query": "增值税专用发票需要填写哪些信息", "relevant": ["发票与报销.md"]},
+    {"query": "发票丢了可以补开吗", "relevant": ["发票与报销.md"]},
+    {"query": "大件商品多久能送达", "relevant": ["配送与安装.md"]},
+    {"query": "送装一体怎么预约改期", "relevant": ["配送与安装.md"]},
+    {"query": "会员积分怎么获得", "relevant": ["会员与积分.md"]},
+    {"query": "积分有效期多久", "relevant": ["会员与积分.md"]},
+    {"query": "价保多少天", "relevant": ["价保与促销.md"]},
+    {"query": "优惠券可以叠加使用吗", "relevant": ["价保与促销.md"]},
+    {"query": "高空作业费怎么收", "relevant": ["安装收费标准.md"]},
+    {"query": "旧空调移机怎么收费", "relevant": ["安装收费标准.md"]}
+  ]
+}

@@ -6,6 +6,13 @@ dropped (they still live in the index, so a quoted phrase can match them).
 The porter tokenizer stems both the index and the query, so "returns" finds
 "return" and "returned".
 
+Every token is quoted, so user input cannot inject FTS5 operators. CJK runs
+have no spaces, so a run is expanded into overlapping character bigrams
+("退货政策" -> "退货", "货政", "政策"); the index stores one token per CJK
+character, which makes each bigram a phrase match and lets the AND expression
+behave like it does for several words: all of them first, then the OR fallback
+scores partial matches by how many bigrams they contain.
+
 The expression is first run with AND between terms. If that finds fewer rows
 than asked for, the OR form runs as well and its extra rows are appended,
 so precise matches always come first and partial matches fill the rest.
@@ -17,6 +24,7 @@ import re
 import time
 from typing import TYPE_CHECKING, Any
 
+from ..cjk import CJK_RUN, FTS_SPACER, fts_text
 from ..store import HL_CLOSE, HL_OPEN
 from .types import RetrieverHit, RetrieverResult
 
@@ -158,6 +166,35 @@ _PHRASE = re.compile(r'"([^"]+)"')
 _TOKEN = re.compile(r"\w+", re.UNICODE)
 _MARKED = re.compile(f"{HL_OPEN}(.+?){HL_CLOSE}")
 
+# A pathological query (thousands of CJK characters) must not become a query
+# expression with thousands of AND terms.
+_MAX_TERMS = 64
+
+
+def expand_token(token: str) -> list[str]:
+    """Split a whitespace-free token into index terms.
+
+    ASCII tokens pass through unchanged. CJK runs become overlapping bigrams
+    (a single character stays a single term); CJK next to ASCII is split at
+    the script boundary, so "iphone退货" searches for "iphone" and "退货".
+    """
+    if not CJK_RUN.search(token):
+        return [token]
+    out: list[str] = []
+    pos = 0
+    for m in CJK_RUN.finditer(token):
+        if m.start() > pos:
+            out.append(token[pos : m.start()])
+        run = m.group()
+        if len(run) == 1:
+            out.append(run)
+        else:
+            out.extend(run[i : i + 2] for i in range(len(run) - 1))
+        pos = m.end()
+    if pos < len(token):
+        out.append(token[pos:])
+    return out
+
 
 class ParsedQuery:
     def __init__(self, phrases: list[str], terms: list[str], dropped: list[str]):
@@ -174,8 +211,9 @@ class ParsedQuery:
         return not self.units
 
     def expression(self, operator: str = "AND", prefix_last: bool = False) -> str:
-        parts = [f'"{_escape(p)}"' for p in self.phrases]
-        terms = [f'"{_escape(t)}"' for t in self.terms]
+        # Terms go through fts_text so a CJK run is tokenized like the indexed text.
+        parts = [f'"{_escape(fts_text(p))}"' for p in self.phrases]
+        terms = [f'"{_escape(fts_text(t))}"' for t in self.terms]
         if prefix_last and terms:
             terms[-1] += "*"
         parts += terms
@@ -198,8 +236,15 @@ def parse_query(query: str, drop_stopwords: bool = True) -> ParsedQuery:
         if drop_stopwords and tok in STOPWORDS:
             dropped.append(tok)
             continue
-        seen.add(tok)
-        terms.append(tok)
+        for term in expand_token(tok):
+            if term in seen:
+                continue
+            seen.add(term)
+            terms.append(term)
+            if len(terms) >= _MAX_TERMS:
+                break
+        if len(terms) >= _MAX_TERMS:
+            break
     if not terms and not phrases and dropped:
         # A query made only of stopwords ("to be or not to be") still deserves an answer.
         terms = list(dict.fromkeys(dropped))
@@ -216,7 +261,7 @@ def matched_terms(highlighted: str) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for m in _MARKED.finditer(highlighted):
-        word = m.group(1).lower()
+        word = m.group(1).replace(FTS_SPACER, "").lower()
         if word not in seen:
             seen.add(word)
             out.append(word)

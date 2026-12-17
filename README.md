@@ -1,3 +1,39 @@
+# contextsearch（中文检索增强版）
+
+> 本仓库基于 [inboxpraveen/Context-Search-Engine](https://github.com/inboxpraveen/Context-Search-Engine)（MIT License，上游 v3.0.0）二次开发，聚焦**中文文档的检索增强**。原始版权归上游作者所有，[LICENSE](LICENSE) 原样保留。详细设计与实现见 [docs/CJK.md](docs/CJK.md)。
+
+## 相对上游的改动
+
+| 上游 v3.0.0 的问题 | 本仓库改动 | 位置 |
+| --- | --- | --- |
+| 中文没有空格，`unicode61` 分词器把整句当成一个 token，BM25 对中文基本不可用（示例语料 18 条中文查询 recall@10 = 0.000） | FTS 索引层 CJK 感知：在相邻的 CJK 字符与词字符之间插入不可见分隔符，使每个汉字成为独立 token，英文单词保持完整；查询侧把连续中文切成重叠 bigram，用 FTS5 短语匹配还原词序，仍保留 AND→OR 兜底 | `contextsearch/cjk.py`、`contextsearch/retrieval/lexical.py`、`contextsearch/store.py` |
+| 中文没有空格，`text.split()` 把整段当成 1 个词：长文档不切块、`word_count` 失真 | 分块器按字计词（1 个 CJK 字 = 1 个词），句末识别支持 `。！？；…` 和全角引号/括号，尾块合并按真实词数判断；`CHUNKING_ALGORITHM_VERSION` 升到 2，旧文档会自动重新切块 | `contextsearch/chunking.py`、`contextsearch/config.py` |
+| 高亮从 FTS 索引文本回不到原始 chunk 文本 | `strip_highlight` 去掉分隔符并合并相邻高亮，把 span 映射回原文字符偏移；无 FTS 高亮时的 term 匹配也支持 CJK 子串 | `contextsearch/cjk.py`、`contextsearch/retrieval/pipeline.py` |
+| 旧数据库无法直接使用新索引布局 | 打开旧库时自动检测并重建 FTS 表，无需手工迁移 | `contextsearch/store.py::_init_schema` |
+| 没有中文评测 | 新增中文家电售后示例语料和 18 条标注查询，可用 `contextsearch eval` 复现改造前后对比 | `examples/zh-docs/`、`examples/labels-zh.json` |
+
+### 改造前后对比（18 条中文查询，k=10）
+
+| 指标 | 改造前 lexical | 改造后 lexical |
+| --- | ---: | ---: |
+| recall@10 | 0.000 | **1.000** |
+| MRR@10 | 0.000 | **0.972** |
+| nDCG@10 | 0.000 | **0.980** |
+| 8 篇中文文档切出的 chunk 数 | 8（整篇 1 块） | 14（按中文句末切分，含重叠） |
+
+复现：
+
+```bash
+pip install -e ".[dev]"
+python -m contextsearch --data-dir .data --profile testing index examples/zh-docs
+python -m contextsearch --data-dir .data --profile testing eval examples/labels-zh.json --strategies lexical
+python -m pytest tests/test_cjk.py -q
+```
+
+`--profile testing` 使用不带模型的占位 embedder，只验证 lexical 路径；接入 `sentence-transformers` 后可再用 `dense`、`hybrid`、`hybrid+rerank` 评测。
+
+---
+
 # contextsearch
 
 [![CI](https://github.com/inboxpraveen/context-search-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/inboxpraveen/context-search-engine/actions/workflows/ci.yml)

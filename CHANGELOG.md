@@ -2,6 +2,22 @@
 
 All notable changes to this project are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - 中文检索增强（CJK support）
+
+### Added
+
+- CJK-aware keyword indexing: `chunks_fts` now indexes `cjk_split(text)` (see [docs/CJK.md](docs/CJK.md)) so every CJK character is a token while ASCII words, numbers and porter stemming keep working. `Store` registers the `cjk_split` SQL function on every connection.
+- Query parsing expands CJK runs into overlapping character bigrams matched as FTS5 phrases, keeping the AND → OR fallback (recall + ranking); terms are capped at 64 per query.
+- `contextsearch/cjk.py`: `fts_text`, `strip_highlight`, `has_cjk`; `chunking.count_words` counts one word per CJK character.
+- Chinese example corpus `examples/zh-docs/` and labels `examples/labels-zh.json` (18 queries) with a reproducible before/after eval (`lexical` recall@10 0.000 → 1.000).
+- `tests/test_cjk.py` covering word counting, chunking, query expansion, highlight mapping, engine integration and migration.
+
+### Changed
+
+- `chunking.py`: sentence endings include `。！？；…` and fullwidth closing quotes/brackets; short-tail merging uses real word counts; `CHUNKING_ALGORITHM_VERSION` bumped to 2 so existing documents are re-cut on the next sync/reindex.
+- `pipeline.build_snippet` maps FTS5 highlights from the indexed CJK-spaced text back to character offsets in the verbatim chunk; term fallback matching supports CJK substrings.
+- Opening a database with the old external-content `chunks_fts` layout migrates it automatically (drop, recreate, repopulate from `chunks`).
+
 ## [3.0.0] - 2026-09-18
 
 Version 3 is a rewrite of the version 2 proof of concept into a package that can be run as a service, used as a library and extended. The data written by version 2 (`faiss_index.idx`, `index_to_chunk.pkl`, `document_metadata.pkl`, `app_config.json`) cannot be read by version 3; re-add the folder or re-upload the files. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) has the migration notes.
